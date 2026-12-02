@@ -2,12 +2,14 @@
 
 namespace LibraryManagementSystem.Interfaces;
 
-// Defines how library data is loaded and saved.
+// Defines how library data is loaded and saved asynchronously.
 public interface IDataStore
 {
-    // Returns the saved data, or null when nothing has been saved yet.
-    LibraryData? Load();
+    // Loads saved data, or returns null when no data exists.
+    Task<LibraryData?> LoadAsync(CancellationToken cancellationToken = default);
 
-    // Saves all library data.
-    void Save(LibraryData data);
+    // Saves all library data asynchronously.
+    Task SaveAsync(
+        LibraryData data,
+        CancellationToken cancellationToken = default);
 }

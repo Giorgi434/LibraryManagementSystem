@@ -2,24 +2,31 @@
 
 namespace LibraryManagementSystem.Interfaces;
 
-// Defines registration, login, and account management.
+// Defines authentication and account management operations.
 public interface IAuthService
 {
-    // Registers a new regular user together with a profile.
-    User Register(string username, string password, Profile profile);
+    Task<User> RegisterAsync(
+        string username,
+        string password,
+        Profile profile,
+        CancellationToken cancellationToken = default);
 
-    // Logs in a regular user by username or user ID.
     User LoginUser(string usernameOrId, string password);
 
-    // Logs in an administrator by administrator ID.
     Administrator LoginAdministrator(string adminId, string password);
 
-    // Updates the profile of the signed-in account.
-    void UpdateProfile(Account account, Profile profile);
+    Task UpdateProfileAsync(
+        Account account,
+        Profile profile,
+        CancellationToken cancellationToken = default);
 
-    // Changes the password of the signed-in account.
-    void ChangePassword(Account account, string currentPassword, string newPassword);
+    Task ChangePasswordAsync(
+        Account account,
+        string currentPassword,
+        string newPassword,
+        CancellationToken cancellationToken = default);
 
-    // Returns all regular users (administrators only).
     IReadOnlyList<User> GetUsers(Account actor);
+
+    User GetUser(Account actor, string userIdOrUsername);
 }

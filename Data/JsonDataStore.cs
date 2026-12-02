@@ -1,53 +1,150 @@
 ﻿using LibraryManagementSystem.Interfaces;
 using LibraryManagementSystem.Models;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace LibraryManagementSystem.Data;
 
-// Saves and loads library data as a readable JSON file.
+// Saves and loads library data asynchronously in JSON format.
 public class JsonDataStore : IDataStore
 {
-    // The location of the data file.
+    // Stores the JSON file path.
     private readonly string _filePath;
 
-    // Formats the JSON so it is easy to read.
-    private readonly JsonSerializerOptions _options = new() { WriteIndented = true };
+    // Formats JSON with indentation.
+    private readonly JsonSerializerOptions _options = new()
+    {
+        WriteIndented = true
+    };
 
-    // Creates a store for the given file path.
-    public JsonDataStore(string filePath) => _filePath = Path.GetFullPath(filePath);
+    // Initializes the data store.
+    public JsonDataStore(string filePath)
+    {
+        _filePath = Path.GetFullPath(filePath);
+    }
 
-    // Reads the data file, or returns null on the first run.
-    public LibraryData? Load()
+    // Loads library data asynchronously.
+    public async Task<LibraryData?> LoadAsync(
+        CancellationToken cancellationToken = default)
     {
         try
         {
             if (!File.Exists(_filePath))
                 return null;
 
-            return JsonSerializer.Deserialize<LibraryData>(File.ReadAllText(_filePath), _options)
-                   ?? throw new LibraryException("The data file is empty or invalid.");
+            string json = await File.ReadAllTextAsync(
+                _filePath,
+                cancellationToken);
+
+            json = MigrateLegacyProfiles(json);
+
+            return JsonSerializer.Deserialize<LibraryData>(
+                json,
+                _options)
+                ?? throw new LibraryException(
+                    "The data file is empty or invalid.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (
+            ex is not OperationCanceledException)
         {
-            // Stop here so a damaged file is never silently overwritten.
-            throw new LibraryException($"Could not load '{_filePath}': {ex.Message}", ex);
+            throw new LibraryException(
+                $"Could not load '{_filePath}': {ex.Message}",
+                ex);
         }
     }
 
-    // Writes to a temporary file first, then replaces the real file.
-    public void Save(LibraryData data)
+    // Converts old FullName fields into FirstName and LastName.
+    private static string MigrateLegacyProfiles(string json)
     {
+        if (JsonNode.Parse(json) is not JsonObject root)
+            return json;
+
+        foreach (string section in new[] { "Users", "Administrators" })
+        {
+            if (root[section] is not JsonArray accounts)
+                continue;
+
+            foreach (JsonNode? account in accounts)
+            {
+                if (account?["Profile"] is not JsonObject profile ||
+                    profile.ContainsKey("FirstName") ||
+                    !profile.ContainsKey("FullName"))
+                    continue;
+
+                string fullName =
+                    profile["FullName"]?.GetValue<string>()
+                    ?? string.Empty;
+
+                string[] parts = fullName.Split(
+                    ' ',
+                    2,
+                    StringSplitOptions.RemoveEmptyEntries |
+                    StringSplitOptions.TrimEntries);
+
+                string first = parts.Length > 0
+                    ? parts[0]
+                    : "Unknown";
+
+                profile["FirstName"] = first;
+                profile["LastName"] =
+                    parts.Length > 1 ? parts[1] : first;
+
+                profile.Remove("FullName");
+            }
+        }
+
+        return root.ToJsonString();
+    }
+
+    // Saves library data asynchronously using a temporary file.
+    public async Task SaveAsync(
+        LibraryData data,
+        CancellationToken cancellationToken = default)
+    {
+        string tempPath = _filePath + ".tmp";
+
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
+            Directory.CreateDirectory(
+                Path.GetDirectoryName(_filePath)!);
 
-            string tempPath = _filePath + ".tmp";
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(data, _options));
-            File.Move(tempPath, _filePath, overwrite: true);
+            string json = JsonSerializer.Serialize(
+                data,
+                _options);
+
+            await File.WriteAllTextAsync(
+                tempPath,
+                json,
+                cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            File.Move(
+                tempPath,
+                _filePath,
+                overwrite: true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (
+            ex is IOException or UnauthorizedAccessException)
         {
-            throw new LibraryException($"Could not save the data: {ex.Message}", ex);
+            throw new LibraryException(
+                $"Could not save the data: {ex.Message}",
+                ex);
+        }
+        finally
+        {
+            // Removes an unfinished temporary file.
+            if (File.Exists(tempPath))
+            {
+                try
+                {
+                    File.Delete(tempPath);
+                }
+                catch
+                {
+                    // Cleanup errors do not replace the original error.
+                }
+            }
         }
     }
 }

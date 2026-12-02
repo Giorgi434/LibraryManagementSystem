@@ -3,38 +3,66 @@ using LibraryManagementSystem.Models;
 
 namespace LibraryManagementSystem.Data;
 
-// Holds the data in memory and coordinates saving it.
+// Holds library data in memory and coordinates asynchronous saving.
 public class LibraryContext
 {
-    // The storage used to keep the data.
     private readonly IDataStore _store;
 
-    // The data currently in use.
     public LibraryData Data { get; }
 
-    // True when the data was created during this run.
     public bool IsFirstRun { get; }
 
-    // Loads existing data, or creates and saves the starting data.
-    public LibraryContext(IDataStore store, IPasswordHasher hasher)
+    // Initializes the context with already loaded data.
+    private LibraryContext(
+        IDataStore store,
+        LibraryData data,
+        bool isFirstRun)
     {
         _store = store;
-        LibraryData? saved = store.Load();
-        IsFirstRun = saved is null;
-        Data = saved ?? DataSeeder.Create(hasher);
-
-        DataValidator.Validate(Data);
-
-        if (IsFirstRun)
-            _store.Save(Data);
+        Data = data;
+        IsFirstRun = isFirstRun;
     }
 
-    // Saves a change, and undoes it in memory if saving fails.
-    public void SaveOrRollback(Action undo)
+    // Creates the context and loads data asynchronously.
+    public static async Task<LibraryContext> CreateAsync(
+        IDataStore store,
+        IPasswordHasher hasher,
+        CancellationToken cancellationToken = default)
+    {
+        LibraryData? saved = await store.LoadAsync(
+            cancellationToken);
+
+        bool isFirstRun = saved is null;
+
+        LibraryData data = saved ?? DataSeeder.Create(hasher);
+
+        DataValidator.Validate(data);
+
+        LibraryContext context = new(
+            store,
+            data,
+            isFirstRun);
+
+        if (isFirstRun)
+        {
+            await store.SaveAsync(
+                data,
+                cancellationToken);
+        }
+
+        return context;
+    }
+
+    // Saves changes and restores the previous state if saving fails.
+    public async Task SaveOrRollbackAsync(
+        Action undo,
+        CancellationToken cancellationToken = default)
     {
         try
         {
-            _store.Save(Data);
+            await _store.SaveAsync(
+                Data,
+                cancellationToken);
         }
         catch
         {

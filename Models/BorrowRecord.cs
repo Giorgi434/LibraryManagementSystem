@@ -2,53 +2,91 @@
 
 namespace LibraryManagementSystem.Models;
 
-// Links a user to a book for one borrowing period.
+// Stores a book borrowing record, including its deadline and return date.
 public class BorrowRecord
 {
-    // The unique borrowing record ID.
+    // Unique borrowing record identifier.
     public string Id { get; }
 
-    // The ID of the borrowing user.
+    // Identifier of the user who borrowed the book.
     public string UserId { get; }
 
-    // The ID of the borrowed book.
+    // Identifier of the borrowed book.
     public string BookId { get; }
 
-    // The title at borrowing time, so history stays readable if the book is deleted.
+    // Title of the book at the time of borrowing.
     public string BookTitle { get; }
 
-    // When the book was borrowed (UTC).
+    // Date when the book was borrowed.
     public DateTime BorrowedAt { get; }
 
-    // When the book was returned (UTC), or null if it is still out.
+    // Deadline for returning the book.
+    public DateTime DueAt { get; }
+
+    // Actual return date; null while the book is still borrowed.
     public DateTime? ReturnedAt { get; private set; }
 
-    // True while the book has not been returned.
+    // Indicates whether the book is currently borrowed.
     [JsonIgnore]
     public bool IsActive => ReturnedAt is null;
 
+    // Indicates whether the active loan is overdue.
+    [JsonIgnore]
+    public bool IsOverdue => IsActive && DateTime.UtcNow > DueAt;
+
+    // Number of days remaining before the deadline.
+    [JsonIgnore]
+    public int DaysRemaining =>
+        IsActive
+            ? Math.Max(0, (DueAt.Date - DateTime.UtcNow.Date).Days)
+            : 0;
+
+    // Number of days the return is late.
+    [JsonIgnore]
+    public int DaysLate =>
+        ReturnedAt.HasValue
+            ? Math.Max(0, (ReturnedAt.Value.Date - DueAt.Date).Days)
+            : IsActive
+                ? Math.Max(0, (DateTime.UtcNow.Date - DueAt.Date).Days)
+                : 0;
+
     // Creates a borrowing record.
     [JsonConstructor]
-    public BorrowRecord(string id, string userId, string bookId, string bookTitle,
-                        DateTime borrowedAt, DateTime? returnedAt = null)
+    public BorrowRecord(
+        string id,
+        string userId,
+        string bookId,
+        string bookTitle,
+        DateTime borrowedAt,
+        DateTime? returnedAt = null,
+        DateTime dueAt = default)
     {
-        Id = Guard.Text(id, "Record ID", 20);
-        UserId = Guard.Text(userId, "User ID", 20);
-        BookId = Guard.Text(bookId, "Book ID", 20);
-        BookTitle = Guard.Text(bookTitle, "Book title");
+        Id = id;
+        UserId = userId;
+        BookId = bookId;
+        BookTitle = bookTitle;
         BorrowedAt = borrowedAt;
         ReturnedAt = returnedAt;
+
+        // Uses a 14-day loan period for records without a deadline.
+        DueAt = dueAt == default
+            ? borrowedAt.AddDays(14)
+            : dueAt;
     }
 
-    // Closes an active record with the return time.
+    // Closes the borrowing record when the book is returned.
     public void Close(DateTime returnedAt)
     {
         if (!IsActive)
-            throw new LibraryException($"Record {Id} is already closed.");
+            throw new InvalidOperationException(
+                "This borrowing record is already closed.");
 
         ReturnedAt = returnedAt;
     }
 
-    // Reopens a record when saving a return fails.
-    public void Reopen() => ReturnedAt = null;
+    // Reopens the record if the return operation must be rolled back.
+    public void Reopen()
+    {
+        ReturnedAt = null;
+    }
 }
